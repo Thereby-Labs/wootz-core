@@ -1,0 +1,15 @@
+module planes14b;
+
+error TooLarge = 91;
+error Length = 92;
+
+// Weighted sum over three contiguous planes of equal length.
+export fn planes14b_sum(data: []u8, n: u64) -> u64 throws {
+    if n > 6148914691236517205 { fail TooLarge; }
+    if len(data) != 3 * n { fail Length; }
+    var total: u64 = 0;
+    for i in 0..n {
+        total = total + u64(data[i]) + 3 * u64(data[n + i]) + 5 * u64(data[2 * n + i]);
+    }
+    return total;
+}

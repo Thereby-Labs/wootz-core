@@ -1,0 +1,42 @@
+module text81 checked;
+
+// Return the prefix up to (but excluding) the next LF.
+export fn line_bytes(block: []u8) -> u64 {
+    for i in 0..len(block) {
+        if block[i] == 10 { return i; }
+    }
+    return len(block);
+}
+
+// One-based byte column of the first invalid sequence, or zero.
+// A complete record is available even if a scalar crossed several reads.
+export fn utf8_error(data: []u8) -> u64 {
+    var start: u64 = 0;
+    var need: u8 = 0;
+    var low: u8 = 128;
+    var high: u8 = 191;
+    for i in 0..len(data) {
+        let b = data[i];
+        if need != 0 {
+            if b < low || b > high { return start; }
+            need = need - 1;
+            low = 128;
+            high = 191;
+        } else {
+            if b >= 128 {
+                start = i + 1;
+                if b < 194 || b > 244 { return start; }
+                need = 1;
+                if b >= 224 { need = 2; }
+                if b >= 240 { need = 3; }
+                // Exclude overlong encodings, surrogates and values above U+10FFFF.
+                if b == 224 { low = 160; }
+                if b == 237 { high = 159; }
+                if b == 240 { low = 144; }
+                if b == 244 { high = 143; }
+            }
+        }
+    }
+    if need != 0 { return start; }
+    return 0;
+}

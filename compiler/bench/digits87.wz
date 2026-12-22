@@ -1,0 +1,11 @@
+module digit_reduction;
+
+export fn count_digits(data: []u8) -> u64 {
+    var count: u64 = 0;
+    for i in 0..len(data) {
+        if data[i] >= 48 && data[i] <= 57 {
+            count = count + 1;
+        }
+    }
+    return count;
+}

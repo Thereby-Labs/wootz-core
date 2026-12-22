@@ -1,0 +1,3 @@
+kernel linear_i8(a: read[i8], out: write[i32]) {
+    out[i] = tile_sum[i32](products(row(a, i), tail(a)));
+}

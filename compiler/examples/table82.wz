@@ -1,0 +1,9 @@
+module table82 checked;
+import std_words;
+
+// Durations are in nanoseconds. The warm-up boundary may cross the batch boundary.
+export fn measured_ns(high: []u32, low: []u32, split: u64, warmup: u64) -> u64 throws {
+    let start = try std_words::checked_split(len(high), warmup);
+    let elapsed = try std_words::table_sum(high, low, split, start, len(high) - start);
+    return elapsed;
+}

@@ -1,0 +1,21 @@
+module std_ascii checked;
+
+error EmptyNumber = 36;
+error ExpectedDigit = 37;
+error NumberTooLarge = 38;
+
+fn decimal_digit(ch: u8) -> u64 throws {
+    if ch < 48 || ch > 57 { fail ExpectedDigit; }
+    return u64(ch) - 48;
+}
+
+export fn parse_byte(text: []u8) -> u8 throws {
+    if len(text) == 0 { fail EmptyNumber; }
+    var number: u64 = 0;
+    for i in 0..len(text) {
+        let digit = try decimal_digit(text[i]);
+        number = number * 10 + digit;
+        if number > 255 { fail NumberTooLarge; }
+    }
+    return u8(number);
+}

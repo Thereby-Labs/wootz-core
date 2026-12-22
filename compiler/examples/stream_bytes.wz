@@ -1,0 +1,20 @@
+module stream_bytes;
+
+error ExpectedDigit = 1;
+error DecimalOverflow = 2;
+
+export fn stream_is_lf(byte: u8) -> bool {
+    return byte == 10;
+}
+
+export fn stream_append_digit(value: u64, byte: u8) -> u64 throws {
+    if byte < 48 || byte > 57 {
+        fail ExpectedDigit;
+    }
+    let digit = u64(byte) - 48;
+    const quotient: u64 = 1844674407370955161;
+    if value > quotient || (value == quotient && digit > 5) {
+        fail DecimalOverflow;
+    }
+    return value * 10 + digit;
+}

@@ -1,0 +1,69 @@
+module std_words checked;
+
+error SplitOutOfBounds = 8201;
+error UnequalColumns = 8202;
+error TableRangeOutOfBounds = 8203;
+
+// The same cut is the exclusive end of the left span and the start of the right.
+export fn checked_split(size: u64, cut: u64) -> u64 throws {
+    if cut > size {
+        fail SplitOutOfBounds;
+    }
+    return cut;
+}
+
+// Each entry is stored as two adjacent words, high word first.
+fn sum_entries(words: []u32, offset: u64, count: u64) -> u64 throws {
+    var total: u64 = 0;
+    for i in offset..offset + count {
+        let value = u64(words[i * 2]) * 4294967296 + u64(words[i * 2 + 1]);
+        let next = try checked_add(total, value);
+        total = next;
+    }
+    return total;
+}
+
+// Build a table from the first batch, append the second, then query a window.
+export fn table_sum(high: []u32, low: []u32, split: u64, offset: u64, count: u64) -> u64 throws {
+    let n = len(high);
+    if n != len(low) {
+        fail UnequalColumns;
+    }
+    let cut = try checked_split(n, split);
+    if offset > n || count > n - offset {
+        fail TableRangeOutOfBounds;
+    }
+
+    let initial_words = try checked_mul(cut, 2);
+    var initial: [u32] = try alloc(initial_words);
+    for i in 0..cut {
+        initial[i * 2] = high[i];
+        initial[i * 2 + 1] = low[i];
+    }
+    if cut == n {
+        let result = try sum_entries(initial[0..initial_words], offset, count);
+        return result;
+    }
+
+    let final_words = try checked_mul(n, 2);
+    var grown: [u32] = try alloc(final_words);
+    if cut > 0 {
+        let before = initial[0..initial_words];
+        for i in 0..len(before) {
+            grown[i] = before[i];
+        }
+        // End the old owner's lifetime here, after the last read through before.
+        var retired = move(initial);
+    }
+    for i in cut..n {
+        grown[i * 2] = high[i];
+        grown[i * 2 + 1] = low[i];
+    }
+    let result = try sum_entries(grown[0..final_words], offset, count);
+    return result;
+}
+
+export fn table_at(high: []u32, low: []u32, split: u64, index: u64) -> u64 throws {
+    let entry = try table_sum(high, low, split, index, 1);
+    return entry;
+}

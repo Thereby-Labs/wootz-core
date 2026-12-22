@@ -1,0 +1,23 @@
+module std_bytes checked;
+
+error ByteSpanOutOfBounds = 20;
+
+// Test [offset, offset + width) without computing a possibly overflowing end.
+export fn byte_span_fits(size: u64, offset: u64, width: u64) -> bool {
+    return offset <= size && width <= size - offset;
+}
+
+export fn read_u16_be(data: []u8, offset: u64) -> u32 throws {
+    if !byte_span_fits(len(data), offset, 2) {
+        fail ByteSpanOutOfBounds;
+    }
+    return u32(data[offset]) * 256 + u32(data[offset + 1]);
+}
+
+export fn sum_bytes_mod256(data: []u8) -> u8 {
+    var sum: u8 = 0;
+    for i in 0..len(data) {
+        sum = wrapping_add(sum, data[i]);
+    }
+    return sum;
+}

@@ -1,0 +1,183 @@
+module wdoc_fences;
+
+// Kind 0 is end of input. 1–6 identify wdoc fences, 7–8 report malformed
+// or unclosed wdoc fences, and 9 is internal to the scanner.
+struct Info { kind: u64, arg: u64, arg_end: u64, module_at: u64, module_end: u64 }
+struct Fence {
+    kind: u64, line: u64, indent: u64, body: u64, end: u64,
+    next_at: u64, next_line: u64, arg: u64, arg_end: u64, module_at: u64, module_end: u64
+}
+
+fn blank(byte: u8) -> bool {
+    return byte == 32 || byte == 9;
+}
+
+fn skip_blank(data: []u8, lower: u64, upper: u64) -> u64 {
+    for i in lower..upper {
+        if !blank(data[i]) { return i; }
+    }
+    return upper;
+}
+
+fn token_end(data: []u8, lower: u64, upper: u64) -> u64 {
+    for i in lower..upper {
+        if blank(data[i]) { return i; }
+    }
+    return upper;
+}
+
+fn marker_end(data: []u8, lower: u64, upper: u64, marker: u8) -> u64 {
+    for i in lower..upper {
+        if data[i] != marker { return i; }
+    }
+    return upper;
+}
+
+fn line_end(data: []u8, lower: u64) -> u64 {
+    for i in lower..len(data) {
+        if data[i] == 10 { return i; }
+    }
+    return len(data);
+}
+
+fn is_wz(data: []u8, start: u64, end: u64) -> bool {
+    return end - start == 2 && data[start] == 119 && data[start + 1] == 122;
+}
+
+fn is_check(data: []u8, start: u64, end: u64) -> bool {
+    return end - start == 5 && data[start] == 99 && data[start + 1] == 104 &&
+        data[start + 2] == 101 && data[start + 3] == 99 && data[start + 4] == 107;
+}
+
+fn is_fail(data: []u8, start: u64, end: u64) -> bool {
+    return end - start == 4 && data[start] == 102 && data[start + 1] == 97 &&
+        data[start + 2] == 105 && data[start + 3] == 108;
+}
+
+fn is_run(data: []u8, start: u64, end: u64) -> bool {
+    return end - start == 3 && data[start] == 114 && data[start + 1] == 117 && data[start + 2] == 110;
+}
+
+fn has_wdoc_prefix(data: []u8, start: u64, end: u64) -> bool {
+    return end - start >= 5 && data[start] == 119 && data[start + 1] == 100 &&
+        data[start + 2] == 111 && data[start + 3] == 99 && data[start + 4] == 45;
+}
+
+fn directive(data: []u8, start: u64, end: u64) -> u64 {
+    if end - start == 12 && data[start + 5] == 112 && data[start + 6] == 114 &&
+        data[start + 7] == 111 && data[start + 8] == 106 && data[start + 9] == 101 &&
+        data[start + 10] == 99 && data[start + 11] == 116 { return 4; }
+    if end - start == 10 && data[start + 5] == 105 && data[start + 6] == 110 &&
+        data[start + 7] == 112 && data[start + 8] == 117 && data[start + 9] == 116 { return 5; }
+    if end - start == 11 && data[start + 5] == 111 && data[start + 6] == 117 &&
+        data[start + 7] == 116 && data[start + 8] == 112 && data[start + 9] == 117 &&
+        data[start + 10] == 116 { return 6; }
+    return 7;
+}
+
+fn upper_letter(byte: u8) -> bool { return byte >= 65 && byte <= 90; }
+fn digit(byte: u8) -> bool { return byte >= 48 && byte <= 57; }
+fn identifier_start(byte: u8) -> bool {
+    return upper_letter(byte) || (byte >= 97 && byte <= 122) || byte == 95;
+}
+
+fn diagnostic_code(data: []u8, start: u64, end: u64) -> bool {
+    if end - start < 3 || data[start] != 69 || data[start + 1] != 95 ||
+        !upper_letter(data[start + 2]) { return false; }
+    for i in start + 3..end {
+        if !upper_letter(data[i]) && !digit(data[i]) && data[i] != 95 { return false; }
+    }
+    return true;
+}
+
+fn identifier(data: []u8, start: u64, end: u64) -> bool {
+    if start == end || !identifier_start(data[start]) { return false; }
+    for i in start + 1..end {
+        if !identifier_start(data[i]) && !digit(data[i]) { return false; }
+    }
+    return true;
+}
+
+fn classify(data: []u8, start: u64, end: u64) -> Info {
+    let tag = skip_blank(data, start, end);
+    let tag_end = token_end(data, tag, end);
+    let mode = skip_blank(data, tag_end, end);
+    if has_wdoc_prefix(data, tag, tag_end) {
+        if mode != end { return Info(7, 0, 0, 0, 0); }
+        return Info(directive(data, tag, tag_end), 0, 0, 0, 0);
+    }
+    if !is_wz(data, tag, tag_end) || mode == end { return Info(9, 0, 0, 0, 0); }
+    let mode_end = token_end(data, mode, end);
+    let arg = skip_blank(data, mode_end, end);
+    let arg_end = token_end(data, arg, end);
+    let module_at = skip_blank(data, arg_end, end);
+    let module_end = token_end(data, module_at, end);
+    let extra = skip_blank(data, module_end, end);
+    if is_check(data, mode, mode_end) && arg == end { return Info(1, 0, 0, 0, 0); }
+    if is_fail(data, mode, mode_end) && module_at == end && diagnostic_code(data, arg, arg_end) {
+        return Info(2, arg, arg_end, 0, 0);
+    }
+    if is_run(data, mode, mode_end) && extra == end && arg_end - arg <= 21 &&
+        identifier(data, arg, arg_end) && identifier(data, module_at, module_end) {
+        return Info(3, arg, arg_end, module_at, module_end);
+    }
+    return Info(7, 0, 0, 0, 0);
+}
+
+fn contains(data: []u8, start: u64, end: u64, byte: u8) -> bool {
+    for i in start..end {
+        if data[i] == byte { return true; }
+    }
+    return false;
+}
+
+// Cursor and line number identify the beginning of a physical line. The host
+// normalizes CRLF beforehand. Return one directive and the next valid cursor.
+export fn wdoc_next(data: []u8, cursor: u64, initial_line: u64) -> Fence {
+    var start = cursor;
+    var line = initial_line;
+    var width: u64 = 0;
+    var marker: u8 = 0;
+    var info = Info(0, 0, 0, 0, 0);
+    var opening: u64 = 0;
+    var indent: u64 = 0;
+    var body: u64 = 0;
+    for i in cursor..len(data) {
+        if i == start {
+            let end = line_end(data, start);
+            let first = marker_end(data, start, end, 32);
+            if first - start <= 3 && first < end && (data[first] == 96 || data[first] == 126) {
+                let ch = data[first];
+                let after = marker_end(data, first, end, ch);
+                let count = after - first;
+                if width == 0 && count >= 3 && (ch != 96 || !contains(data, after, end, ch)) {
+                    width = count;
+                    marker = ch;
+                    info = classify(data, after, end);
+                    opening = line;
+                    indent = first - start;
+                    body = end;
+                    if end < len(data) { body = end + 1; }
+                } else {
+                    if width != 0 && ch == marker && count >= width && skip_blank(data, after, end) == end {
+                        if info.kind != 9 {
+                            var next_at = end;
+                            if end < len(data) { next_at = end + 1; }
+                            return Fence(info.kind, opening, indent, body, start, next_at, line + 1,
+                                info.arg, info.arg_end, info.module_at, info.module_end);
+                        }
+                        width = 0;
+                    }
+                }
+            }
+        }
+        if data[i] == 10 {
+            start = i + 1;
+            line = line + 1;
+        }
+    }
+    if width != 0 && info.kind != 9 {
+        return Fence(8, opening, indent, body, len(data), len(data), line, 0, 0, 0, 0);
+    }
+    return Fence(0, line, 0, len(data), len(data), len(data), line, 0, 0, 0, 0);
+}

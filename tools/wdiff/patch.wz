@@ -1,0 +1,77 @@
+module patch checked;
+
+// Count a unified diff by hunk widths. A removed line may start with "---".
+struct Range { n: u64, next: u64 }
+struct State { added: u64, removed: u64, hunks: u64, old: u64, fresh: u64 }
+error MalformedHunk = 801;
+error WrongCount = 802;
+error UnsupportedFormat = 803;
+
+fn decimal(line: []u8, start: u64) -> Range throws {
+    var n: u64 = 0;
+    for i in start..len(line) {
+        let c = line[i];
+        if c < 48 || c > 57 {
+            if i == start { fail MalformedHunk; }
+            return Range(n, i);
+        }
+        let scaled = try checked_mul(n, 10);
+        let value = try checked_add(scaled, u64(c) - 48);
+        n = value;
+    }
+    fail MalformedHunk;
+}
+
+fn width(line: []u8, start: u64) -> Range throws {
+    let pos = try decimal(line, start);
+    if line[pos.next] == 44 {
+        let size = try decimal(line, pos.next + 1);
+        if pos.n == 0 && size.n != 0 { fail MalformedHunk; }
+        return size;
+    }
+    if pos.n == 0 { fail MalformedHunk; }
+    return Range(1, pos.next);
+}
+
+export fn patch_line(s: State, line: []u8) -> State throws {
+    let n = len(line);
+    if n > 0 && line[0] == 92 { return s; }
+    if s.old != 0 || s.fresh != 0 {
+        if n == 0 { fail WrongCount; }
+        if line[0] == 43 && s.fresh > 0 {
+            return State(s.added + 1, s.removed, s.hunks, s.old, s.fresh - 1);
+        }
+        if line[0] == 45 && s.old > 0 {
+            return State(s.added, s.removed + 1, s.hunks, s.old - 1, s.fresh);
+        }
+        if line[0] == 32 && s.old > 0 && s.fresh > 0 {
+            return State(s.added, s.removed, s.hunks, s.old - 1, s.fresh - 1);
+        }
+        fail WrongCount;
+    }
+    if n > 0 && line[0] == 64 {
+        if n > 2 && line[2] == 64 { fail UnsupportedFormat; }
+        if n < 11 || line[1] != 64 || line[2] != 32 || line[3] != 45 { fail MalformedHunk; }
+        let before = try width(line, 4);
+        let i = before.next;
+        if i + 2 >= n || line[i] != 32 || line[i + 1] != 43 { fail MalformedHunk; }
+        let after = try width(line, i + 2);
+        let j = after.next;
+        if j + 2 >= n || line[j] != 32 || line[j + 1] != 64 || line[j + 2] != 64 {
+            fail MalformedHunk;
+        }
+        if j + 3 < n && line[j + 3] != 32 { fail MalformedHunk; }
+        return State(s.added, s.removed, s.hunks + 1, before.n, after.n);
+    }
+    if n > 0 && (line[0] == 43 || line[0] == 45) {
+        if n < 4 || line[1] != line[0] || line[2] != line[0] || line[3] != 32 {
+            fail WrongCount;
+        }
+    }
+    return s;
+}
+
+export fn patch_end(s: State) -> u64 throws {
+    if s.old != 0 || s.fresh != 0 { fail WrongCount; }
+    return s.hunks;
+}

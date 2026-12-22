@@ -1,0 +1,73 @@
+module log81 checked;
+
+struct Report {
+    info: u64, warnings: u64, failures: u64, other: u64, failure_column: u64
+}
+
+fn word_byte(b: u8) -> bool {
+    return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) ||
+           (b >= 48 && b <= 57) || b == 95 || b >= 128;
+}
+
+// ASCII markers. Short tags I, W and E are only accepted at line start.
+fn severity(word: []u8, first: bool) -> u8 {
+    if first && len(word) == 1 {
+        if word[0] == 73 { return 1; }
+        if word[0] == 87 { return 2; }
+        if word[0] == 69 { return 3; }
+    }
+    // INFO
+    if len(word) == 4 && word[0] == 73 && word[1] == 78 &&
+       word[2] == 70 && word[3] == 79 { return 1; }
+    // WARN or WARNING
+    if (len(word) == 4 || len(word) == 7) && word[0] == 87 &&
+       word[1] == 65 && word[2] == 82 && word[3] == 78 {
+        if len(word) == 4 || (word[4] == 73 && word[5] == 78 && word[6] == 71) {
+            return 2;
+        }
+    }
+    // ERR or ERROR
+    if (len(word) == 3 || len(word) == 5) && word[0] == 69 &&
+       word[1] == 82 && word[2] == 82 {
+        if len(word) == 3 || (word[3] == 79 && word[4] == 82) { return 3; }
+    }
+    // FAIL, FAILED or FAILURE
+    if len(word) >= 4 && word[0] == 70 && word[1] == 65 &&
+       word[2] == 73 && word[3] == 76 {
+        if len(word) == 4 || (len(word) == 6 && word[4] == 69 && word[5] == 68) ||
+           (len(word) == 7 && word[4] == 85 && word[5] == 82 && word[6] == 69) {
+            return 3;
+        }
+    }
+    // FATAL
+    if len(word) == 5 && word[0] == 70 && word[1] == 65 && word[2] == 84 &&
+       word[3] == 65 && word[4] == 76 { return 3; }
+    return 0;
+}
+
+// The first recognized level decides, including when a message quotes another level.
+export fn group_line(previous: Report, line: []u8) -> Report throws {
+    var start: u64 = 0;
+    for i in 0..len(line) + 1 {
+        if i == len(line) || !word_byte(line[i]) {
+            if i > start {
+                let level = severity(line[start..i], start == 0);
+                if level == 1 {
+                    let info = try checked_add(previous.info, 1);
+                    return Report(info, previous.warnings, previous.failures, previous.other, 0);
+                }
+                if level == 2 {
+                    let warnings = try checked_add(previous.warnings, 1);
+                    return Report(previous.info, warnings, previous.failures, previous.other, 0);
+                }
+                if level == 3 {
+                    let failures = try checked_add(previous.failures, 1);
+                    return Report(previous.info, previous.warnings, failures, previous.other, start + 1);
+                }
+            }
+            start = i + 1;
+        }
+    }
+    let other = try checked_add(previous.other, 1);
+    return Report(previous.info, previous.warnings, previous.failures, other, 0);
+}

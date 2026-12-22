@@ -1,0 +1,62 @@
+module wstats_stream;
+import stream_bytes;
+
+struct State {
+    totals: Totals, pending: u64, has_pending: bool
+}
+struct Totals { count: u64, sum: u64, minimum: u64, maximum: u64 }
+struct Report { count: u64, sum: u64, minimum: u64, maximum: u64, has_values: bool }
+error EmptyRecord = 4;
+error AggregateOverflow = 5;
+
+fn record(totals: Totals, value: u64) -> Totals throws {
+    const limit: u64 = 18446744073709551615;
+    if totals.count == limit || value > limit - totals.sum {
+        fail AggregateOverflow;
+    }
+    var minimum = totals.minimum;
+    var maximum = totals.maximum;
+    if value < minimum {
+        minimum = value;
+    }
+    if value > maximum {
+        maximum = value;
+    }
+    return Totals(totals.count + 1, totals.sum + value, minimum, maximum);
+}
+
+export fn wstats_start() -> State {
+    return State(Totals(0, 0, 18446744073709551615, 0), 0, false);
+}
+
+export fn wstats_feed(previous: State, chunk: []u8) -> State throws {
+    var totals = previous.totals;
+    var pending = previous.pending;
+    var has_pending = previous.has_pending;
+    for i in 0..len(chunk) {
+        let byte = chunk[i];
+        if stream_bytes::stream_is_lf(byte) {
+            if !has_pending {
+                fail EmptyRecord;
+            }
+            let next_totals = try record(totals, pending);
+            totals = next_totals;
+            pending = 0;
+            has_pending = false;
+        } else {
+            let next_pending = try stream_bytes::stream_append_digit(pending, byte);
+            pending = next_pending;
+            has_pending = true;
+        }
+    }
+    return State(totals, pending, has_pending);
+}
+
+export fn wstats_finish(previous: State) -> Report throws {
+    var totals = previous.totals;
+    if previous.has_pending {
+        let next_totals = try record(totals, previous.pending);
+        totals = next_totals;
+    }
+    return Report(totals.count, totals.sum, totals.minimum, totals.maximum, totals.count != 0);
+}

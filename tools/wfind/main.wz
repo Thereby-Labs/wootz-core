@@ -1,0 +1,33 @@
+module find81 checked;
+
+// KMP failure links strictly decrease. At most 'matched' links can be followed.
+fn advance(pattern: []u8, links: []u32, matched: u64, byte: u8) -> u64 {
+    var pos = matched;
+    for attempt in 0..matched {
+        if pattern[pos] == byte { return pos + 1; }
+        if pos == 0 { return 0; }
+        pos = u64(links[pos - 1]);
+    }
+    if pattern[pos] == byte { return pos + 1; }
+    return 0;
+}
+
+// Return the first match as a one-based byte column. Zero means no match.
+export fn first_match(line: []u8, pattern: []u8) -> u64 {
+    if len(pattern) == 0 || len(pattern) > 4096 || len(pattern) > len(line) {
+        return 0;
+    }
+    var prefix: [u32; 4096] = zero;
+    var matched: u64 = 0;
+    for i in 1..len(pattern) {
+        matched = advance(pattern, prefix[0..i], matched, pattern[i]);
+        prefix[i] = u32(matched);
+    }
+    matched = 0;
+    let links = prefix[0..len(pattern)];
+    for j in 0..len(line) {
+        matched = advance(pattern, links, matched, line[j]);
+        if matched == len(pattern) { return j + 2 - matched; }
+    }
+    return 0;
+}

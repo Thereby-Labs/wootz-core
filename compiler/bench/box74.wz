@@ -1,0 +1,3 @@
+kernel box3(a: read[u8], out: write[u8]) {
+    out[i] = floor_mean(tile_sum[i32](crop3(a, i)));
+}

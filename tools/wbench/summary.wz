@@ -1,0 +1,52 @@
+module timings checked;
+import table82;
+
+struct Stats { total: u64, middle2: u64, mad4: u64, p95: u64, p99: u64 }
+error SampleLimit = 841;
+error InvalidDuration = 842;
+
+// Twin words carry exact integer nanoseconds across the portable view ABI.
+fn value(hi: []u32, lo: []u32, i: u64, deviation: bool, center2: u64) -> u64 {
+    let v = u64(hi[i]) * 4294967296 + u64(lo[i]);
+    if !deviation { return v; }
+    if v * 2 >= center2 { return v * 2 - center2; }
+    return center2 - v * 2;
+}
+
+// Select by rank, counting ties. At most 512 samples, no scratch sort.
+fn select_rank(hi: []u32, lo: []u32, k: u64, deviation: bool, center2: u64) -> u64 {
+    for i in 0..len(hi) {
+        let v = value(hi, lo, i, deviation, center2);
+        var lower: u64 = 0;
+        var equal: u64 = 0;
+        for j in 0..len(hi) {
+            let other = value(hi, lo, j, deviation, center2);
+            if other < v { lower = lower + 1; }
+            if other == v { equal = equal + 1; }
+        }
+        if lower <= k && k < lower + equal { return v; }
+    }
+    return 0;
+}
+
+fn rank(n: u64, percent: u64) -> u64 {
+    for i in 0..n {
+        if (i + 1) * 100 >= n * percent { return i; }
+    }
+    return 0;
+}
+
+export fn bench_stats(hi: []u32, lo: []u32) -> Stats throws {
+    let n = len(hi);
+    if n == 0 || n > 512 || n != len(lo) { fail SampleLimit; }
+    for i in 0..n {
+        if hi[i] >= 536870912 { fail InvalidDuration; }
+    }
+    let left = rank(n, 50);
+    let right = n - 1 - left;
+    let total = try table82::measured_ns(hi, lo, n, 0);
+    let median2 = select_rank(hi, lo, left, false, 0) + select_rank(hi, lo, right, false, 0);
+    let mad4 = select_rank(hi, lo, left, true, median2) + select_rank(hi, lo, right, true, median2);
+    return Stats(total, median2, mad4, select_rank(hi, lo, rank(n, 95), false, 0),
+                 select_rank(hi, lo, rank(n, 99), false, 0));
+}

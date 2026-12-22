@@ -1,0 +1,105 @@
+module wframes checked;
+import std_bytes;
+
+struct Header { length: u64, checksum: u8 }
+struct State {
+    header_used: u64, version: u8, tag: u8, length_high: u8,
+    length: u64, remaining: u64, checksum: u8,
+    frames: u64, payload_bytes: u64, event_frames: u64, max_payload: u64
+}
+struct Report {
+    frames: u64, payload_bytes: u64, event_frames: u64, control_frames: u64, max_payload: u64
+}
+
+error BadVersion = 21;
+error BadTag = 22;
+error PayloadTooLarge = 23;
+error BadChecksum = 24;
+error TruncatedHeader = 25;
+error TruncatedPayload = 26;
+error MissingChecksum = 27;
+
+fn parse_header(data: []u8) -> Header throws {
+    if data[0] != 1 {
+        fail BadVersion;
+    }
+    if data[1] != 1 && data[1] != 2 {
+        fail BadTag;
+    }
+    let length = try std_bytes::read_u16_be(data, 2);
+    if length > 4096 {
+        fail PayloadTooLarge;
+    }
+    return Header(u64(length), std_bytes::sum_bytes_mod256(data));
+}
+
+export fn wframes_start() -> State {
+    return State(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+}
+
+export fn wframes_feed(previous: State, chunk: []u8) -> State throws {
+    // At most the first three header bytes can be pending between calls.
+    var header: [u8; 4] = zero;
+    header[0] = previous.version;
+    header[1] = previous.tag;
+    header[2] = previous.length_high;
+    var header_used = previous.header_used;
+    var length = previous.length;
+    var remaining = previous.remaining;
+    var checksum = previous.checksum;
+    var frames = previous.frames;
+    var payload_bytes = previous.payload_bytes;
+    var event_frames = previous.event_frames;
+    var max_payload = previous.max_payload;
+
+    for i in 0..len(chunk) {
+        let byte = chunk[i];
+        if header_used < 4 {
+            header[header_used] = byte;
+            header_used = header_used + 1;
+            if header_used == 4 {
+                let parsed = try parse_header(header[0..4]);
+                length = parsed.length;
+                remaining = length;
+                checksum = parsed.checksum;
+            }
+        } else {
+            if remaining != 0 {
+                checksum = wrapping_add(checksum, byte);
+                remaining = remaining - 1;
+            } else {
+                if byte != checksum {
+                    fail BadChecksum;
+                }
+                let next_frames = try checked_add(frames, 1);
+                let next_bytes = try checked_add(payload_bytes, length);
+                frames = next_frames;
+                payload_bytes = next_bytes;
+                if header[1] == 1 {
+                    // This counter cannot outgrow the checked frame count.
+                    event_frames = event_frames + 1;
+                }
+                if length > max_payload {
+                    max_payload = length;
+                }
+                header_used = 0;
+            }
+        }
+    }
+    return State(header_used, header[0], header[1], header[2], length, remaining, checksum,
+                 frames, payload_bytes, event_frames, max_payload);
+}
+
+export fn wframes_finish(previous: State) -> Report throws {
+    if previous.header_used != 0 {
+        if previous.header_used < 4 {
+            fail TruncatedHeader;
+        }
+        if previous.remaining != 0 {
+            fail TruncatedPayload;
+        }
+        fail MissingChecksum;
+    }
+    return Report(previous.frames, previous.payload_bytes, previous.event_frames,
+                  previous.frames - previous.event_frames, previous.max_payload);
+}
